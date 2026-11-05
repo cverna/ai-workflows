@@ -49,6 +49,9 @@ CENTOS_STREAM_KOJIHUB_URL = "https://kojihub.stream.centos.org/kojihub"
 FIXED_IN_BUILD_CUSTOM_FIELD = "customfield_10578"
 FIXED_IN_BUILD_JQL_FIELD = "cf[10578]"
 DOWNSTREAM_COMPONENT_CUSTOM_FIELD = "customfield_10669"
+# Mirrors SEVERITY_CUSTOM_FIELD in ymir.tools.privileged.jira; agents read the
+# raw get_jira_details response and cannot import the privileged tool module.
+SEVERITY_CUSTOM_FIELD = "customfield_10840"
 
 JIRA_SEARCH_PATH = "rest/api/3/search/jql"
 
@@ -395,6 +398,16 @@ class JiraLabels(Enum):
     TRIAGED_DEFERRED_BACKPORT = "ymir_triaged_deferred_backport"
     TRIAGED_DEFERRED_REBASE = "ymir_triaged_deferred_rebase"
     TRIAGED_DEFERRED_REBUILD = "ymir_triaged_deferred_rebuild"
+
+    # Adversarial review outcome for a not-affected conclusion. Assessment
+    # metadata, not workflow state (see _terminal_ymir_labels).
+    REVIEW_UPHELD = "ymir_review_upheld"
+    REVIEW_OVERTURNED = "ymir_review_overturned"
+    REVIEW_INCONCLUSIVE = "ymir_review_inconclusive"
+
+    # Audit marker for issues Ymir closed automatically. Terminal: a closed
+    # issue must not be recovered as an abandoned in-flight task.
+    AUTOCLOSED = "ymir_autoclosed"
 
     # Applied when package maintainers must create a missing internal
     # z-stream branch before Ymir can continue processing the issue.
