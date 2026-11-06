@@ -566,10 +566,16 @@ async def determine_target_branch(
     triage_data: BaseModel,
     jira_summary: str | None = None,
     downstream_component: str | None = None,
+    fix_version: str | None = None,
+    package: str | None = None,
 ) -> tuple[str | None, str | None]:
     """
     Determine target branch and optional GitLab namespace from fix_version
     and CVE eligibility.
+
+    ``fix_version`` and ``package`` are fallbacks for resolution data that
+    carries neither (e.g. clarification-needed), so a CVE can still be routed
+    through the source-based applicability check.
 
     Returns:
         ``(branch, dist_git_namespace)``. *dist_git_namespace* is set for
@@ -577,7 +583,8 @@ async def determine_target_branch(
         name alone cannot select the forge project; otherwise ``None`` and
         callers fall back to ``is_cs_branch`` heuristics.
     """
-    if not (hasattr(triage_data, "fix_version") and triage_data.fix_version):
+    resolved_fix_version = getattr(triage_data, "fix_version", None) or fix_version
+    if not resolved_fix_version:
         logger.warning("No fix_version available for branch mapping")
         return None, None
 
@@ -586,17 +593,17 @@ async def determine_target_branch(
         cve_eligibility_result and cve_eligibility_result.is_cve and cve_eligibility_result.needs_internal_fix
     )
 
-    package = triage_data.package if hasattr(triage_data, "package") else None
+    resolved_package = getattr(triage_data, "package", None) or package
 
     if is_modular(jira_summary, downstream_component):
-        branch = _map_version_to_module_branch(triage_data.fix_version, jira_summary, downstream_component)
+        branch = _map_version_to_module_branch(resolved_fix_version, jira_summary, downstream_component)
         if not branch:
             return None, None
 
-        older_zstream = await is_older_zstream(triage_data.fix_version)
+        older_zstream = await is_older_zstream(resolved_fix_version)
         if cve_needs_internal_fix and not older_zstream:
             config = await load_rhel_config()
-            parsed_version = parse_rhel_version(triage_data.fix_version)
+            parsed_version = parse_rhel_version(resolved_fix_version)
             has_y_stream = bool(parsed_version and parsed_version[0] not in get_maintenance_majors(config))
         else:
             has_y_stream = False
@@ -611,7 +618,7 @@ async def determine_target_branch(
         )
         return branch, namespace
 
-    branch = await _map_version_to_branch(triage_data.fix_version, cve_needs_internal_fix, package)
+    branch = await _map_version_to_branch(resolved_fix_version, cve_needs_internal_fix, resolved_package)
     return branch, None
 
 
@@ -1764,6 +1771,8 @@ async def run_workflow(
                 triage_data=state.triage_result.data,
                 jira_summary=state.jira_summary,
                 downstream_component=state.downstream_component,
+                fix_version=state.ticket_fix_version,
+                package=state.downstream_component,
             )
 
             if state.target_branch:
@@ -1992,7 +2001,8 @@ async def run_workflow(
         async def check_cve_applicability(state):
             """Check if a CVE actually affects the package by analyzing source code."""
             resolution = state.triage_result.resolution
-            package = state.triage_result.data.package
+            data = state.triage_result.data
+            package = getattr(data, "package", None) or state.downstream_component
             logger.info(
                 f"Checking CVE applicability for {state.jira_issue} ({resolution.value} of {package})"
             )
@@ -2005,8 +2015,11 @@ async def run_workflow(
                     state.applicability_check_skipped = True
                 return "comment_in_jira"
 
-            data = state.triage_result.data
-            cve_id = data.cve_id
+            cve_id = getattr(data, "cve_id", None)
+            if not cve_id:
+                # clarification-needed data carries no CVE id; recover it from
+                # the summary so the applicability prompt and result stay useful.
+                cve_id = (extract_cve_ids(state.jira_summary) or "").replace(",", " ") or None
             dep_component = getattr(data, "dependency_component", None)
             dep_issue_key = getattr(data, "dependency_issue", None)
 
@@ -2173,9 +2186,9 @@ async def run_workflow(
                             justification_category=applicability.justification_category,
                             explanation=explanation,
                             jira_issue=state.jira_issue,
-                            package=getattr(prior, "package", None),
-                            cve_id=getattr(prior, "cve_id", None),
-                            fix_version=getattr(prior, "fix_version", None),
+                            package=getattr(prior, "package", None) or package,
+                            cve_id=getattr(prior, "cve_id", None) or cve_id,
+                            fix_version=getattr(prior, "fix_version", None) or state.ticket_fix_version,
                             triage_summary=getattr(prior, "triage_summary", None),
                             patch_urls=getattr(prior, "patch_urls", None),
                         ),
